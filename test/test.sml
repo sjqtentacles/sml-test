@@ -16,6 +16,36 @@ struct
   fun isFail (P.Failed _) = true
     | isFail _ = false
 
+  (* Everything `f` prints, captured by pointing stdOut at a string buffer. *)
+  fun captured f =
+    let
+      val chunks = ref [] : string list ref
+      val writer =
+        TextPrimIO.WR
+          { name = "capture", chunkSize = 1
+          , writeVec = SOME (fn sl =>
+              (chunks := CharVectorSlice.vector sl :: !chunks;
+               CharVectorSlice.length sl))
+          , writeArr = SOME (fn sl =>
+              (chunks := CharArraySlice.vector sl :: !chunks;
+               CharArraySlice.length sl))
+          , writeVecNB = NONE, writeArrNB = NONE, block = NONE
+          , canOutput = NONE, getPos = NONE, setPos = NONE, endPos = NONE
+          , verifyPos = NONE, close = fn () => (), ioDesc = NONE }
+      val () = TextIO.flushOut TextIO.stdOut
+      val saved = TextIO.getOutstream TextIO.stdOut
+      val () = TextIO.setOutstream
+                 (TextIO.stdOut, TextIO.StreamIO.mkOutstream (writer, IO.NO_BUF))
+      fun restore () =
+        (TextIO.flushOut TextIO.stdOut; TextIO.setOutstream (TextIO.stdOut, saved))
+      val () = f () handle e => (restore (); raise e)
+    in
+      restore (); String.concat (List.rev (!chunks))
+    end
+
+  fun ceOf (P.Failed { counterexample, ... }) = counterexample
+    | ceOf (P.Passed _) = "<passed>"
+
   fun run () =
     let
       val () = section "assert / assertMsg"
@@ -111,6 +141,71 @@ struct
                  (case rL of
                       Test.Prop.Failed a => #counterexample a = "[0,0,0]"
                     | _ => false)
+
+      val () = section "Prop: shrinking negative ints"
+      fun ceFor gen pred = ceOf (P.check P.defaultSeed (P.forAll gen pred))
+      val () = checkString "negative int shrinks to ~1"
+                 ("~1", ceFor P.Gen.int (fn n => n >= 0))
+      val () = checkString "negative int shrinks to boundary"
+                 ("~50", ceFor (P.Gen.intRange (~1000, 0)) (fn n => n > ~50))
+      val () = checkString "all-negative range stays in range"
+                 ("~10", ceFor (P.Gen.intRange (~20, ~10)) (fn _ => false))
+      val () = checkString "negative list element shrinks"
+                 ("[~1]", ceFor (P.Gen.list P.Gen.int)
+                            (List.all (fn n => n >= 0)))
+      val () = checkString "negative tuple component shrinks"
+                 ("(0,~1)", ceFor (P.Gen.tuple2 (P.Gen.int, P.Gen.int))
+                              (fn (_, b) => b >= 0))
+
+      val () = section "Prop: wide intRange"
+      val lo = ~2000000000 and hi = 2000000000
+      val () = check "span wider than a 32-bit int stays in range"
+                 (isPass (P.check P.defaultSeed
+                    (P.forAll (P.Gen.intRange (lo, hi))
+                       (fn n => n >= lo andalso n <= hi))))
+      val () = checkString "wide range reaches the negative half"
+                 ("~1", ceFor (P.Gen.intRange (lo, hi)) (fn n => n >= 0))
+      val () = checkString "wide range reaches the upper half"
+                 ("1000000001",
+                  ceFor (P.Gen.intRange (lo, hi)) (fn n => n <= 1000000000))
+      val () = check "every int"
+                 (case (Int.minInt, Int.maxInt) of
+                      (SOME a, SOME b) =>
+                        isPass (P.check P.defaultSeed
+                          (P.forAll (P.Gen.intRange (a, b))
+                             (fn n => n >= a andalso n <= b)))
+                    | _ => true)
+      val () = checkRaises "intRange lo > hi raises"
+                 (fn () => P.Gen.intRange (1, 0))
+
+      val () = section "run: one line per result"
+      fun lineFor name reason =
+        captured (fn () =>
+          ignore (Test.run [Test.suite "s"
+            [ Test.test name (fn () => Test.assertMsg reason false) ]]))
+      fun expect line = "# Suite: s\n" ^ line ^ "\n\n0 passed, 1 failed\n"
+      val () = checkString "plain failure is unchanged"
+                 (expect "not ok 1 - t # boom", lineFor "t" "boom")
+      val () = checkString "newline in a reason is escaped"
+                 (expect "not ok 1 - t # want 1\\nok 2 - forged",
+                  lineFor "t" "want 1\nok 2 - forged")
+      val () = checkString "CR, backslash and hash in a reason are escaped"
+                 (expect "not ok 1 - t # a\\rb\\\\c \\# TODO d",
+                  lineFor "t" "a\rb\\c # TODO d")
+      val () = checkString "newline and directive in a name are escaped"
+                 (expect "not ok 1 - a\\nb \\# SKIP # boom",
+                  lineFor "a\nb # SKIP" "boom")
+      val () = checkString "TODO reason is not a directive"
+                 (expect "not ok 1 - t # failed: TODO later",
+                  lineFor "t" "TODO later")
+      val () = checkString "skip reason is not a directive"
+                 (expect "not ok 1 - t # failed:  skipped",
+                  lineFor "t" " skipped")
+      val () = checkString "passing name and suite name are escaped"
+                 ("# Suite: x\\ny\nok 1 - p \\# TODO\n\n1 passed, 0 failed\n",
+                  captured (fn () =>
+                    ignore (Test.run [Test.suite "x\ny"
+                      [ Test.test "p # TODO" (fn () => ()) ]])))
 
       val () = section "Prop: propTest integration"
       val passingViaRun =
