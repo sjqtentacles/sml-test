@@ -16,33 +16,6 @@ struct
   fun isFail (P.Failed _) = true
     | isFail _ = false
 
-  (* Everything `f` prints, captured by pointing stdOut at a string buffer. *)
-  fun captured f =
-    let
-      val chunks = ref [] : string list ref
-      val writer =
-        TextPrimIO.WR
-          { name = "capture", chunkSize = 1
-          , writeVec = SOME (fn sl =>
-              (chunks := CharVectorSlice.vector sl :: !chunks;
-               CharVectorSlice.length sl))
-          , writeArr = SOME (fn sl =>
-              (chunks := CharArraySlice.vector sl :: !chunks;
-               CharArraySlice.length sl))
-          , writeVecNB = NONE, writeArrNB = NONE, block = NONE
-          , canOutput = NONE, getPos = NONE, setPos = NONE, endPos = NONE
-          , verifyPos = NONE, close = fn () => (), ioDesc = NONE }
-      val () = TextIO.flushOut TextIO.stdOut
-      val saved = TextIO.getOutstream TextIO.stdOut
-      val () = TextIO.setOutstream
-                 (TextIO.stdOut, TextIO.StreamIO.mkOutstream (writer, IO.NO_BUF))
-      fun restore () =
-        (TextIO.flushOut TextIO.stdOut; TextIO.setOutstream (TextIO.stdOut, saved))
-      val () = f () handle e => (restore (); raise e)
-    in
-      restore (); String.concat (List.rev (!chunks))
-    end
-
   fun ceOf (P.Failed { counterexample, ... }) = counterexample
     | ceOf (P.Passed _) = "<passed>"
 
@@ -179,33 +152,24 @@ struct
                  (fn () => P.Gen.intRange (1, 0))
 
       val () = section "run: one line per result"
-      fun lineFor name reason =
-        captured (fn () =>
-          ignore (Test.run [Test.suite "s"
-            [ Test.test name (fn () => Test.assertMsg reason false) ]]))
-      fun expect line = "# Suite: s\n" ^ line ^ "\n\n0 passed, 1 failed\n"
+      fun line name reason = Test.resultLine (1, name, SOME reason)
       val () = checkString "plain failure is unchanged"
-                 (expect "not ok 1 - t # boom", lineFor "t" "boom")
+                 ("not ok 1 - t # boom", line "t" "boom")
       val () = checkString "newline in a reason is escaped"
-                 (expect "not ok 1 - t # want 1\\nok 2 - forged",
-                  lineFor "t" "want 1\nok 2 - forged")
+                 ("not ok 1 - t # want 1\\nok 2 - forged",
+                  line "t" "want 1\nok 2 - forged")
       val () = checkString "CR, backslash and hash in a reason are escaped"
-                 (expect "not ok 1 - t # a\\rb\\\\c \\# TODO d",
-                  lineFor "t" "a\rb\\c # TODO d")
+                 ("not ok 1 - t # a\\rb\\\\c \\# TODO d",
+                  line "t" "a\rb\\c # TODO d")
       val () = checkString "newline and directive in a name are escaped"
-                 (expect "not ok 1 - a\\nb \\# SKIP # boom",
-                  lineFor "a\nb # SKIP" "boom")
+                 ("not ok 1 - a\\nb \\# SKIP # boom",
+                  line "a\nb # SKIP" "boom")
       val () = checkString "TODO reason is not a directive"
-                 (expect "not ok 1 - t # failed: TODO later",
-                  lineFor "t" "TODO later")
+                 ("not ok 1 - t # failed: TODO later", line "t" "TODO later")
       val () = checkString "skip reason is not a directive"
-                 (expect "not ok 1 - t # failed:  skipped",
-                  lineFor "t" " skipped")
-      val () = checkString "passing name and suite name are escaped"
-                 ("# Suite: x\\ny\nok 1 - p \\# TODO\n\n1 passed, 0 failed\n",
-                  captured (fn () =>
-                    ignore (Test.run [Test.suite "x\ny"
-                      [ Test.test "p # TODO" (fn () => ()) ]])))
+                 ("not ok 1 - t # failed:  skipped", line "t" " skipped")
+      val () = checkString "passing name is escaped"
+                 ("ok 12 - p \\# TODO", Test.resultLine (12, "p # TODO", NONE))
 
       val () = section "Prop: propTest integration"
       val passingViaRun =

@@ -87,7 +87,7 @@ not ok 5 - bounded # property falsified: 50 (after 6 shrinks, seed 853C49E6748FE
 Each result stays on one line: in names and failure reasons a line break is
 printed as `\n` or `\r`, and `\` and `#` as `\\` and `\#`. A reason that starts
 with `TODO` or `SKIP` gets the prefix `failed: `, so a TAP consumer does not
-read it as a directive.
+read it as a directive. `Test.resultLine` returns such a line without printing it.
 
 ## Property testing (`Prop`)
 

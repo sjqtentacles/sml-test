@@ -130,4 +130,8 @@ sig
      directive. Catches TestFailure and any other exception per-test, so
      one failing test never aborts the run. *)
   val run : suite list -> bool
+
+  (* The line `run` prints for one test, without the final newline: its number,
+     its name, and the failure reason (NONE if it passed). *)
+  val resultLine : int * string * string option -> string
 end

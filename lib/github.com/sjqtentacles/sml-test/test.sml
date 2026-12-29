@@ -384,6 +384,13 @@ struct
       (if directive then "failed: " else "") ^ escape reason
     end
 
+  fun resultLine (n, name, outcome) =
+    case outcome of
+        NONE => "ok " ^ Int.toString n ^ " - " ^ escape name
+      | SOME reason =>
+          "not ok " ^ Int.toString n ^ " - " ^ escape name
+          ^ " # " ^ showReason reason
+
   (* Execute each test, catching failures per-test. Prints a TAP-style line
      per test ("ok N - name" / "not ok N - name # reason"), a "# Suite: name"
      header per suite, and a final summary. Returns true iff all passed. *)
@@ -402,14 +409,10 @@ struct
             handle TestFailure msg => SOME msg
                  | e => SOME ("unexpected exception: " ^ exnName e)
         in
-          case outcome of
-              NONE =>
-                (passed := !passed + 1;
-                 print ("ok " ^ Int.toString n ^ " - " ^ escape name ^ "\n"))
-            | SOME reason =>
-                (failed := !failed + 1;
-                 print ("not ok " ^ Int.toString n ^ " - " ^ escape name
-                        ^ " # " ^ showReason reason ^ "\n"))
+          (case outcome of
+               NONE => passed := !passed + 1
+             | SOME _ => failed := !failed + 1);
+          print (resultLine (n, name, outcome) ^ "\n")
         end
 
       fun runSuite (sname, tests) =
