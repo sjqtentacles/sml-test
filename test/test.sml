@@ -16,6 +16,9 @@ struct
   fun isFail (P.Failed _) = true
     | isFail _ = false
 
+  fun ceOf (P.Failed { counterexample, ... }) = counterexample
+    | ceOf (P.Passed _) = "<passed>"
+
   fun run () =
     let
       val () = section "assert / assertMsg"
@@ -111,6 +114,62 @@ struct
                  (case rL of
                       Test.Prop.Failed a => #counterexample a = "[0,0,0]"
                     | _ => false)
+
+      val () = section "Prop: shrinking negative ints"
+      fun ceFor gen pred = ceOf (P.check P.defaultSeed (P.forAll gen pred))
+      val () = checkString "negative int shrinks to ~1"
+                 ("~1", ceFor P.Gen.int (fn n => n >= 0))
+      val () = checkString "negative int shrinks to boundary"
+                 ("~50", ceFor (P.Gen.intRange (~1000, 0)) (fn n => n > ~50))
+      val () = checkString "all-negative range stays in range"
+                 ("~10", ceFor (P.Gen.intRange (~20, ~10)) (fn _ => false))
+      val () = checkString "negative list element shrinks"
+                 ("[~1]", ceFor (P.Gen.list P.Gen.int)
+                            (List.all (fn n => n >= 0)))
+      val () = checkString "negative tuple component shrinks"
+                 ("(0,~1)", ceFor (P.Gen.tuple2 (P.Gen.int, P.Gen.int))
+                              (fn (_, b) => b >= 0))
+
+      val () = section "Prop: wide intRange"
+      val lo = ~2000000000 and hi = 2000000000
+      val () = check "span wider than a 32-bit int stays in range"
+                 (isPass (P.check P.defaultSeed
+                    (P.forAll (P.Gen.intRange (lo, hi))
+                       (fn n => n >= lo andalso n <= hi))))
+      val () = checkString "wide range reaches the negative half"
+                 ("~1", ceFor (P.Gen.intRange (lo, hi)) (fn n => n >= 0))
+      val () = checkString "wide range reaches the upper half"
+                 ("1000000001",
+                  ceFor (P.Gen.intRange (lo, hi)) (fn n => n <= 1000000000))
+      val () = check "every int"
+                 (case (Int.minInt, Int.maxInt) of
+                      (SOME a, SOME b) =>
+                        isPass (P.check P.defaultSeed
+                          (P.forAll (P.Gen.intRange (a, b))
+                             (fn n => n >= a andalso n <= b)))
+                    | _ => true)
+      val () = checkRaises "intRange lo > hi raises"
+                 (fn () => P.Gen.intRange (1, 0))
+
+      val () = section "run: one line per result"
+      fun line name reason = Test.resultLine (1, name, SOME reason)
+      val () = checkString "plain failure is unchanged"
+                 ("not ok 1 - t # boom", line "t" "boom")
+      val () = checkString "newline in a reason is escaped"
+                 ("not ok 1 - t # want 1\\nok 2 - forged",
+                  line "t" "want 1\nok 2 - forged")
+      val () = checkString "CR, backslash and hash in a reason are escaped"
+                 ("not ok 1 - t # a\\rb\\\\c \\# TODO d",
+                  line "t" "a\rb\\c # TODO d")
+      val () = checkString "newline and directive in a name are escaped"
+                 ("not ok 1 - a\\nb \\# SKIP # boom",
+                  line "a\nb # SKIP" "boom")
+      val () = checkString "TODO reason is not a directive"
+                 ("not ok 1 - t # failed: TODO later", line "t" "TODO later")
+      val () = checkString "skip reason is not a directive"
+                 ("not ok 1 - t # failed:  skipped", line "t" " skipped")
+      val () = checkString "passing name is escaped"
+                 ("ok 12 - p \\# TODO", Test.resultLine (12, "p # TODO", NONE))
 
       val () = section "Prop: propTest integration"
       val passingViaRun =
